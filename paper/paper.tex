@@ -1,0 +1,513 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[round,authoryear]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{conjecture}[theorem]{Conjecture}
+
+\newcommand{\NP}{\mathsf{NP}}
+\newcommand{\Pclass}{\mathsf{P}}
+\newcommand{\SAT}{\mathsf{SAT}}
+\newcommand{\UNSAT}{\mathsf{UNSAT}}
+\newcommand{\poly}{\operatorname{poly}}
+\newcommand{\bits}{\{0,1\}}
+\newcommand{\e}{\mathrm{e}}
+\newcommand{\EIW}{\operatorname{EIW}}
+\newcommand{\TEIW}{\operatorname{TEIW}}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  frame=single,
+  columns=fullflexible,
+  breaklines=true,
+  xleftmargin=0.5em,
+  xrightmargin=0.5em
+}
+
+\title{From Polynomial Verifiers to Solvers:\\
+Semantic Compilation, Existential Information, and Limits of Universal Optimization}
+\author{Paul A. Bilokon}
+\date{15 August 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Every language in \(\NP\) admits a polynomial-time verifier and therefore a canonical deterministic solver obtained by exhaustive enumeration of polynomial-length witnesses.  This raises a natural compiler-theoretic question: to what extent can one transform the canonical exponential solver, or the verifier itself, into a polynomial-time solver by semantics-directed optimization?  We develop a framework for studying this question without building problem names into the optimizer.  The optimizer lifts verifier code to a relational intermediate representation and searches for compact exact calculi: implication closure, affine elimination, monotone fixed points, continuation-state quotients, separator dynamic programs, local improvement systems, and quotient/contraction operations.  These mechanisms recover, at a conceptual level, the standard polynomial algorithms for 2-SAT, Horn-SAT, affine/XOR-SAT, shortest paths, context-free parsing, flow, and matching.
+
+For unrestricted 3-SAT the same repertoire ceases to produce a polynomially bounded exact representation.  We introduce an empirical notion of \emph{existential information cost}: the cost of the cheapest exact, compositionally manipulable boundary representation in a fixed representation library.  Exact small-instance experiments compare 2-SAT, Horn, affine 3-CNF, random and planted 3-SAT, Tseitin contradictions, and pigeonhole formulas.  In our experiments, the tractable controls remain inside a recognized algebraic backend while unrestricted 3-SAT rapidly leaves it; small branching on near-threshold random 3-SAT largely transfers, rather than removes, separator-state cost.
+
+We prove two formal results.  First, for any cut-respecting explicit-state optimizer, branching and residual abstract-state counts obey an exact counting lower bound \(\sum_\beta C_\beta\ge N\), where \(N\) is the number of continuation-distinguishable states across the cut.  Second, fixing a computable description system, there is no partial computable procedure that, on every shortest polynomial-time verifier whose existential language lies in \(\Pclass\), returns a certified polynomial-time decider for that language.  The latter uses Kleene self-reference and diagonalizes simultaneously against every verifier description no longer than the constructed verifier.  Thus even inside \(\Pclass\), universal solver extraction from arbitrary minimal verifier code faces a computability obstruction distinct from \(\Pclass\) versus \(\NP\).
+\end{abstract}
+
+\section{Introduction}
+
+A language \(L\) belongs to \(\NP\) when membership admits polynomial-size certificates checkable in polynomial time.  Equivalently, there is a deterministic verifier
+\[
+  U(x,w)\in\bits
+\]
+and a polynomial witness bound \(q\) such that
+\[
+  x\in L \iff \exists w\in\bits^{\le q(|x|)}\; U(x,w)=1.
+\]
+Once \(U\) and \(q\) are fixed, a deterministic solver is immediate: enumerate all witnesses and call the verifier.  If \(U\) runs in time \(p(n)\), this canonical solver requires at most
+\[
+  O\!\left(2^{q(n)}p(n)\right)
+\]
+time.  The central question of this paper is what a sufficiently strong optimizer can do with this canonical program.
+
+The question is deliberately phrased at the level of program transformation rather than at the level of one named problem.  For 2-SAT, for example, the natural verifier merely evaluates binary clauses, while the linear-time solver constructs an implication graph and computes strongly connected components \citep{aspvall1979}.  Horn satisfiability is solved by a monotone closure process \citep{dowling1984}; affine Boolean systems by linear elimination; bounded-treewidth formulas by dynamic programming \citep{samerszeider2006}; maximum flow and matching by improvement structures and contractions \citep{edmondskarp1972,edmonds1965}.  These algorithms use very different mathematical representations.
+
+Our first goal is therefore constructive: identify generic semantic operations that can transform exhaustive witness search into these polynomial procedures without using problem names.  Our second goal is diagnostic: when the same optimizer is applied to unrestricted 3-SAT, identify exactly which representation cost grows.  Our third goal is foundational: determine whether a universal optimizer could in principle extract a polynomial solver whenever the existential language of a supplied verifier already lies in \(\Pclass\).
+
+The work has three levels that should not be conflated.
+\begin{enumerate}[label=(\roman*)]
+\item \emph{Restricted representation lower bounds.}  These can be unconditional: one can prove that a particular calculus---resolution, bounded-width tables, an OBDD, an affine basis, and so on---requires large representations on particular instances.
+\item \emph{Unrestricted algorithmic complexity.}  A polynomial-time solver for general 3-SAT is equivalent to \(\Pclass=\NP\); changing vocabulary does not evade this barrier.
+\item \emph{Uniform extraction from code.}  Even when the language described by a verifier is promised to be in \(\Pclass\), there need not be a computable universal map from arbitrary verifier code to a polynomial solver.  This is a program-semantic obstruction, not an \(\NP\)-hardness statement.
+\end{enumerate}
+
+The paper makes the distinction explicit throughout.  The empirical ``optimizer'' is a research instrument, not a claim to solve 3-SAT in polynomial time.  Its purpose is to expose where known exact abstractions cease to compress witness search.
+
+\section{Verifier model and the canonical deterministic solver}
+
+\begin{definition}[Polynomial verifier]
+A verifier package is a pair \((U,q)\), where \(U(x,w)\) is a total deterministic program and \(q\) is a polynomial such that \(U\) runs in time polynomial in \(|x|+|w|\).  Its existential language is
+\[
+  L_U=\{x:\exists w\in\bits^{\le q(|x|)}\; U(x,w)=1\}.
+\]
+\end{definition}
+
+\begin{proposition}[Canonical solver]
+Given a verifier package \((U,q)\), there is a deterministic decider \(T_U\) for \(L_U\) with running time
+\[
+  O\!\left(2^{q(n)}p(n)\right),
+\]
+where \(p\) bounds the verifier time on witnesses of allowed length.
+\end{proposition}
+
+\begin{proof}
+Enumerate all strings of length at most \(q(n)\) and accept if any verifier call accepts.  There are fewer than \(2^{q(n)+1}\) candidates.  If none accepts, reject.
+\end{proof}
+
+The distinction between \emph{having} a solver and having a \emph{polynomial} solver is therefore immediate: the verifier supplies the first mechanically, while the exponential witness factor is exactly what must be compressed.
+
+\subsection{A black-box lower bound}
+
+If the optimizer can only call the verifier, rather than inspect its code or the instance structure, exhaustive search is optimal in the worst case.
+
+\begin{theorem}[Deterministic black-box witness lower bound]
+Let the witness length be exactly \(m\).  Any deterministic algorithm which, for fixed \(x\), learns about the predicate \(w\mapsto U(x,w)\) only through queries and must decide whether some witness is accepted requires \(2^m\) queries in the worst case.
+\end{theorem}
+
+\begin{proof}
+Answer \(0\) to every query.  If fewer than \(2^m\) witnesses are queried, choose an unqueried \(w^*\).  The algorithm has the same transcript under the all-zero oracle and under the oracle that accepts exactly \(w^*\), yet the existential answers differ.  Hence a correct deterministic algorithm cannot stop before all witnesses have been ruled out in the worst case.
+\end{proof}
+
+Thus any nontrivial universal optimizer must use \emph{intensional} information: source code, symbolic structure, or a representation derived from the instance.
+
+\section{A semantics-directed optimizer}
+\label{sec:optimizer}
+
+We now describe a conceptual optimizer that does not contain rules of the form ``if the problem is 2-SAT, call Tarjan''.  It may know generic mathematics, but it does not know problem names.
+
+The front end lifts assembly or low-level code into a semantic intermediate representation.  For Boolean witness search, the basic form is
+\[
+  \exists w\in\bits^n\; \bigwedge_{j=1}^m R_j(w_{S_j}),
+\]
+where \(R_j\) is a local relation and \(S_j\) is its scope.  The optimizer then searches for exact representations and exact transformations that preserve existential feasibility.
+
+\begin{definition}[Existence-preserving representation change]
+A transformation \(\tau:R\rightsquigarrow R'\) is existence-preserving if
+\[
+  \operatorname{Sat}(R)\iff \operatorname{Sat}(R'),
+\]
+and both the transformation and subsequent representation operations are effective.  It need not preserve the set of witnesses pointwise.
+\end{definition}
+
+This last clause is crucial: a solver need not compile the full solution set.  Exponential lower bounds for OBDD or DNNF representations can occur even for easy formulas \citep{razgon2021,bovaetal2014}.  What matters here is retaining only the information necessary to decide existence.
+
+\subsection{2-SAT: binary relations to implication closure}
+
+A binary Boolean relation can be reconstructed exactly from its four-entry truth table.  Every forbidden assignment to two Boolean variables corresponds to a binary clause, and a clause \((a\lor b)\) is equivalent to the pair of implications
+\[
+  \neg a\to b,\qquad \neg b\to a.
+\]
+Closure of these implications is representable as graph reachability.  Unsatisfiability is equivalent to mutual reachability of a literal and its complement, yielding the classical strongly-connected-component solver \citep{aspvall1979}.  The important optimizer pattern is
+\[
+  \text{enumerate complete witnesses}
+  \rightsquigarrow
+  \text{compile local forbidden tuples}
+  \rightsquigarrow
+  \text{polynomial relation closure}.
+\]
+
+\subsection{Horn-SAT: monotone least fixed points}
+
+A Horn verifier exposes forcing rules of the form
+\[
+  x_{i_1}\land\cdots\land x_{i_k}\Rightarrow y
+\]
+and forbidden bodies with consequent \(\bot\).  The optimizer discovers meet closure and the monotone operator that starts at the all-false state and repeatedly sets forced variables to true.  Each variable changes at most once, so a work-list implementation is linear in the factor representation \citep{dowling1984}.  The compression mechanism is not graph reachability but a least fixed point.
+
+\subsection{Affine/XOR-SAT: discover a basis}
+
+For a bounded-arity Boolean relation, the optimizer may test small preserving operations.  Parity relations are preserved by
+\[
+  (a,b,c)\mapsto a\oplus b\oplus c.
+\]
+After translating by one satisfying tuple, the relation becomes a linear subspace over \(\mathbb F_2\).  Constant-size equivalence synthesis discovers row combination as a variable-eliminating rewrite, and repeated use gives Gaussian elimination.  Individual equations may have width \(\Theta(n)\), yet the relevant state has rank at most \(n\): width alone is therefore not an adequate representation-complexity measure.
+
+\subsection{Dynamic-programming and improvement backends}
+
+The same architecture extends beyond Boolean CSPs.
+
+For shortest paths, symbolic execution shows that the future of a partial path depends on its endpoint and accumulated cost.  Histories ending at the same vertex are comparable by dominance, so exponentially many prefixes collapse to one best value per vertex; relaxation yields Bellman--Ford, and nonnegative transition costs permit a label-setting refinement.
+
+For context-free parsing, recursive verification calls are continuation-equivalent when they have the same \((A,i,j)\) state.  Memoization and dependency ordering produce the CYK-style dynamic program.
+
+For flow, symbolic perturbation of the verifier's conservation equalities reveals feasible local moves.  Composing moves cancels internal defects, yielding residual paths; shortest augmenting paths give the polynomial Edmonds--Karp refinement \citep{edmondskarp1972}.
+
+For matching, sparse packing constraints yield alternating perturbations.  In general graphs the parity abstraction fails on odd alternating cycles; the optimizer can repair the representation by quotienting such a cycle and later lifting a path through the quotient.  This is the conceptual content of blossom contraction \citep{edmonds1965}.
+
+Table~\ref{tab:backends} summarizes the common architecture.
+
+\begin{table}[t]
+\centering
+\caption{Problem-blind compression mechanisms represented in the optimizer.}
+\label{tab:backends}
+\begin{tabular}{lll}
+\toprule
+Discovered structure & Abstract state & Polynomial mechanism \\
+\midrule
+Binary Boolean consequences & implication relation & reachability/SCC \\
+Meet-closed forcing & least model & fixed-point work list \\
+Affine closure & linear basis & elimination \\
+Continuation equivalence & subproblem state & memoization/DP \\
+Dominance under continuation & best representative & relaxation \\
+Conservation + bounds & feasible perturbations & residual improvement \\
+Odd-cycle obstruction & quotient module & contraction/lifting \\
+Small separator & boundary table & tree-decomposition DP \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+These mechanisms are consistent with the broader Boolean-CSP tractability picture of \citet{schaefer1978}: Horn, dual-Horn, bijunctive, affine, and trivial validity cases occupy the tractable side of the Boolean dichotomy.
+
+\section{Exact abstractions and existential information cost}
+
+A naive definition of an ``exact abstraction'' is insufficient: for any partial assignment \(\rho\), the one bit
+\[
+  E_F(\rho)=\mathbf 1[F\!\upharpoonright_\rho\text{ is satisfiable}]
+\]
+is a constant-size exact summary.  Computing it is the hard part.  We therefore require compactness, exactness, and effective compositional operations simultaneously.
+
+\begin{definition}[Polynomial exact abstraction]
+For a family of verifier instances, a polynomial exact abstraction consists of polynomial-size abstract states, polynomial-time transition/merge operations, and an exact acceptance test such that the canonical witness search can be simulated on a polynomially bounded abstract computation graph.
+\end{definition}
+
+If such an abstraction is available uniformly, the language is in \(\Pclass\).  Conversely, if the representation language is unrestricted enough to encode arbitrary polynomial computation, asking whether 3-SAT has such an abstraction is just asking whether \(\Pclass=\NP\).  The useful object is therefore always relative to a specified representation calculus.
+
+We use the term \emph{existential information cost} informally for the cost of the cheapest exact representation in a given library.  For a cut or elimination stage \(t\), write
+\[
+  \operatorname{cost}_{\mathcal R}(F,t)
+\]
+for the cheapest exact representation of the residual boundary relation among the available backends \(\mathcal R\).  The empirical envelope is
+\[
+  \max_t \log_2 \operatorname{cost}_{\mathcal R}(F,t).
+\]
+The quantity is representation-relative; it is not proposed as an invariant of unrestricted computation.
+
+\section{Why the same optimizer stalls on 3-SAT}
+
+For a 3-clause, symbolic lifting yields one forbidden tuple on three Boolean coordinates.  Local propagation can derive rules such as
+\[
+  a\land b\Rightarrow c,
+\]
+but composing such rules grows antecedents.  In a clause representation, the number of potentially relevant antecedent sets can become exponential.
+
+The standard bounded-width version of this phenomenon is resolution.  Resolving
+\[
+  A\lor x,\qquad B\lor\neg x
+\]
+yields \(A\lor B\).  If the optimizer retains all consequences of width at most \(k\), there are only \(n^{O(k)}\) possible clauses; this is polynomial for constant \(k\).  However, resolution width can have to grow with \(n\), and width lower bounds imply size lower bounds \citep{bensassonwigderson2001}.  The close relation between width and local consistency is characterized combinatorially by \citet{atseriasdalmau2008}.
+
+Crucially, growth in one representation does not establish intrinsic hardness.  Tseitin parity formulas may be awkward for clause reasoning while exposing linear structure after a coordinate change.  This is why the optimizer searches across a library of representations rather than merely increasing clause width.  Random CNFs are known to be hard not only for resolution but also for polynomial calculus in important regimes \citep{chvatalszemeredi1988,bensassonimpagliazzo2010}; random 3-CNFs also exhibit strong proof-space lower bounds in resolution and polynomial calculus with resolution \citep{bennettetal2015}.  These results motivate, but do not replace, representation-relative measurements.
+
+\section{Empirical protocol}
+\label{sec:empirical}
+
+The experiments are exact for the stated small sizes.  They were designed to answer a narrow question: as variables are eliminated, what exact Boolean relation must be passed across the current boundary, and can that relation be represented by one of the optimizer's recognized tractable algebras?
+
+\subsection{Factor representation and exact elimination}
+
+Each formula is represented as a conjunction of Boolean factors.  A min-fill heuristic selects a variable order from the primal interaction graph.  To eliminate a variable \(v\), all factors containing \(v\) are conjoined exactly and \(v\) is existentially projected out.  The resulting truth table is therefore the exact boundary relation for that elimination step.
+
+For every exact boundary relation we test:
+\begin{itemize}
+\item affine representability over \(\mathbb F_2\), together with affine rank;
+\item Horn closure under coordinatewise meet;
+\item dual-Horn closure under coordinatewise join;
+\item bijunctive/2-CNF representability;
+\item raw truth-table size;
+\item algebraic-normal-form monomial count and degree.
+\end{itemize}
+We also run exact Davis--Putnam elimination on the clause representation, search for strong backdoors of size at most three into the current algebra library where feasible, and combine three-variable branching with residual min-fill separator width.
+
+The representation-cost proxy is deliberately simple: among exact encodings recognized by the current library, select the cheapest estimated representation; if no specialized algebra applies, fall back to the full truth table.  Consequently the curves are \emph{measurements of this library}, not lower bounds against arbitrary algorithms.
+
+\subsection{Instance families}
+
+The scaled control experiment uses \(n\in\{8,10,12,14,16,18\}\), three instances per size and family, for:
+\begin{enumerate}[label=(\alph*)]
+\item planted 2-SAT with \(2n\) clauses;
+\item Horn 3-CNF with approximately \(2.5n\) clauses;
+\item planted parity constraints encoded as 3-CNF;
+\item planted unrestricted 3-SAT with \(4n\) clauses.
+\end{enumerate}
+This gives 72 exact instances.
+
+A second benchmark contains 41 harder instances: random 3-CNFs at clause density approximately 4.26, exactly separated into SAT and UNSAT instances by enumeration for \(n\le18\); inconsistent Tseitin parity systems encoded purely as 3-CNF; and pigeonhole contradictions in 3-CNF.  The exact data and scripts used to generate the figures accompany the source package.
+
+\section{Empirical results}
+
+\subsection{Algebraic escape}
+
+Figure~\ref{fig:escape} reports the fraction of exact elimination cuts whose boundary relation lies in none of the affine, bijunctive, Horn, or dual-Horn classes recognized by the current optimizer.  All tested 2-SAT, Horn, and parity controls remain classified throughout.  Unrestricted 3-SAT leaves the library at the first elimination cut in every scaled sample; by \(n=18\), about 70\% of cuts are unclassified on average.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/algebra_escape.png}
+\caption{Fraction of exact elimination boundaries outside the current tractable algebra library.}
+\label{fig:escape}
+\end{figure}
+
+Figure~\ref{fig:envelope} shows the corresponding cheapest-representation envelope.  The control families are handled by specialized representations even when raw separator scope grows.  This illustrates why raw residual-function width or raw truth-table width is not by itself a hardness measure.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/representation_envelope.png}
+\caption{Worst-cut cost proxy for the cheapest exact representation in the current library.}
+\label{fig:envelope}
+\end{figure}
+
+For planted unrestricted 3-SAT, the mean worst-cut proxy \(\log_2 C\) grows from 6.67 at \(n=8\) to 13.0 at \(n=18\).  A straight-line fit over this tiny range has slope about 0.60; this is an empirical finite-size descriptor only, not an exponential lower bound.
+
+\subsection{Harder benchmarks and representation changes}
+
+Figure~\ref{fig:hard} compares threshold-density random SAT/UNSAT formulas, Tseitin contradictions, and pigeonhole contradictions.  Random SAT and UNSAT instances look similar to the optimizer.  At \(n=18\), the mean worst-cut proxy is 12.67 for SAT and 13.0 for UNSAT.  No strong backdoor of size at most three into the union of Horn, dual-Horn, bijunctive, and affine classes was found in any threshold random instance tested for \(10\le n\le18\).
+
+Tseitin behaves completely differently: despite being encoded only as 3-CNF, its exact messages stay affine and the representation cost remains small.  This is a useful sanity check: hardness in the clause representation does not imply hardness for a representation-changing optimizer.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/hard_benchmark_envelope.png}
+\caption{Current-library representation envelope on harder 3-CNF benchmarks.}
+\label{fig:hard}
+\end{figure}
+
+Davis--Putnam width on the same samples is shown in Figure~\ref{fig:resolution}.  The 2-SAT control stays at width two in the scaled experiment, while unrestricted 3-SAT and the structured hard formulas generate wider clauses.  Again, this is backend-specific: the affine backend solves Tseitin without relying on the clause-width trajectory.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/resolution_width.png}
+\caption{Maximum clause width encountered by exact Davis--Putnam elimination under a min-fill order.}
+\label{fig:resolution}
+\end{figure}
+
+\subsection{Branching versus residual separator information}
+
+If a branch set \(B\) is fixed, let \(w_\beta\) denote residual min-fill separator width in branch \(\beta\in\bits^B\).  A more accurate explicit-state proxy than \(|B|+\max_\beta w_\beta\) is
+\[
+  \Phi(B)=\log_2\sum_{\beta\in\bits^B}2^{w_\beta}.
+\]
+Figure~\ref{fig:branch} plots the observed gain relative to the unbranched width after greedily selecting three branch variables.  On the threshold random UNSAT samples the gain is exactly zero at every tested size; on SAT samples it is zero or about 0.06 bits.  Thus, within this separator-table calculus and at these sizes, small branching mostly transfers state complexity into the branch transcript rather than eliminating it.  Pigeonhole shows genuine but partial gain; Tseitin looks poor under this calculus but is cheaply solved by the affine backend.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/branch_information_budget.png}
+\caption{Refined branch/separator information tradeoff.  Positive values indicate that branching reduces the explicit-state proxy.}
+\label{fig:branch}
+\end{figure}
+
+\subsection{ANF as a diagnostic, not a solver}
+
+The optimizer also converts exact boundary relations to algebraic normal form over \(\mathbb F_2\).  Figure~\ref{fig:anf} shows the maximum monomial count.  Affine controls remain low-degree; unrestricted 3-SAT develops higher-degree, denser ANFs.  Compact ANF syntax alone does not imply tractable satisfiability, so this is only a representation diagnostic.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.84\linewidth]{figures/anf_complexity.png}
+\caption{ANF complexity of exact boundary relations.}
+\label{fig:anf}
+\end{figure}
+
+\section{A cut-information conservation theorem}
+\label{sec:cuttheorem}
+
+The empirical branching tradeoff has an exact counterpart for explicit-state cut-respecting optimizers.
+
+Fix a decomposition cut.  Let \(\mathcal L\) be the set of possible processed-side states.  For \(\ell,\ell'\in\mathcal L\), define continuation equivalence by
+\[
+  \ell\equiv\ell'
+  \iff
+  \forall r\; P(\ell,r)=P(\ell',r),
+\]
+where \(P(\ell,r)\) is the existential acceptance predicate after combining the processed state with a continuation \(r\).  Let
+\[
+  N=|\mathcal L/\!\equiv|.
+\]
+
+\begin{theorem}[Branch/state counting bound]
+Suppose an exact optimizer, before crossing the cut, makes a finite collection of branch decisions.  In branch \(\beta\) it transmits one of \(C_\beta\) explicit abstract states to the continuation.  Then
+\[
+  \sum_\beta C_\beta\ge N.
+\]
+Consequently,
+\[
+  \log_2\sum_\beta C_\beta\ge \log_2 N.
+\]
+If there are at most \(2^b\) branches and each branch uses at most \(C\) states, then
+\[
+  b+\log_2 C\ge \log_2 N.
+\]
+\end{theorem}
+
+\begin{proof}
+The pair consisting of the branch transcript and the transmitted abstract state is a message to the continuation.  If fewer than \(N\) such messages are possible, two continuation-inequivalent processed states \(\ell\not\equiv\ell'\) must produce the same message.  By inequivalence there is a continuation \(r^*\) for which \(P(\ell,r^*)\ne P(\ell',r^*)\).  The continuation computation receives the same message and the same \(r^*\) in both cases and therefore cannot answer both correctly.  This contradicts exactness.
+\end{proof}
+
+\begin{remark}
+The theorem is a lower bound for explicit abstract-state protocols, not for arbitrary centralized polynomial algorithms.  A single polynomial-size algebraic object may denote exponentially many logical states.  Gaussian elimination is the standard warning: the space of assignments can be exponentially large while a basis has only polynomial description length.
+\end{remark}
+
+The counting theorem is closely related in spirit to communication-complexity lower bounds.  Proof systems such as \(T^{cc}\) and \(R^{cc}\) make this connection explicit by allowing semantic proof lines or inferences whose evaluation or local failure tracing has low communication complexity \citep{beamehuynhpitassi2009}.  This provides a principled route to lower bounds for broad \emph{restricted} semantic optimizer calculi, while still leaving centralized polynomial transformations outside the model.
+
+\section{Proof complexity and the boundary of the optimizer model}
+
+Proof complexity supplies several useful calibrations.
+
+Resolution width is a rigorous version of bounded local consequence complexity \citep{bensassonwigderson2001,atseriasdalmau2008}.  Polynomial calculus gives an algebraic proof model, and random CNFs require linear refutation degree over fields of characteristic greater than two with high probability \citep{bensassonimpagliazzo2010}.  Communication-based semantic systems \(T^{cc}\) and \(R^{cc}\) capture broader classes of low-communication inferences \citep{beamehuynhpitassi2009}.  At the other extreme, Cook--Reckhow proof systems make clear that a universal polynomial bound on proof length is already a major complexity-theoretic assertion \citep{cookreckhow1979}.
+
+These models are relevant but do not by themselves settle solver synthesis.  A short proof need not be efficiently findable, while a solver must decide all instances efficiently.  Once the optimizer is allowed arbitrary centralized polynomial-time transformations, a polynomial solver for unrestricted 3-SAT is simply \(\Pclass=\NP\).  The representation calculus is useful precisely because it creates intermediate, falsifiable claims below that frontier.
+
+\section{Universal extraction from verifier code}
+\label{sec:computability}
+
+We now turn from instance complexity to a different question: assume the existential language of a supplied verifier is already in \(\Pclass\).  Is there a universal computable compiler that extracts some polynomial solver from the verifier's code?
+
+Hutter's universal acceleration result is an important nearby positive theorem: for formally specified problems, proof search can compete, up to constants and additive terms, with the fastest \emph{provably correct} program in the chosen formal system \citep{hutter2002}.  The provability qualification is essential; universal algorithm optimization is constrained by classical speed-up and program-semantic phenomena \citep{blum1967complexity}.
+
+We first record a positive limit-identification result and then prove an impossibility theorem for ordinary computable extraction.
+
+\subsection{Identification in the limit}
+
+\begin{proposition}[Limit identification under a \(\Pclass\) promise]
+Let \((U,q)\) be a decidable verifier package and suppose \(L_U\in\Pclass\).  There is a computable procedure that outputs a sequence of clocked polynomial-time deciders and eventually stabilizes to a correct decider for \(L_U\), although in general it has no computable certificate that stabilization has occurred.
+\end{proposition}
+
+\begin{proof}
+Effectively enumerate all clocked polynomial-time deciders \(D_0,D_1,\ldots\).  At stage \(s\), compute \(L_U(x)\) by exhaustive witness search for every \(|x|\le s\), and output the least-index candidate among \(D_0,\ldots,D_s\) that agrees on all tested inputs.  By the promise, some candidate \(D_j\) is globally correct.  Every incorrect candidate of index less than \(j\) has a finite counterexample and is eventually eliminated.  Hence the selected index eventually stabilizes to a correct decider.
+\end{proof}
+
+This is a useful distinction: solver extraction may be learnable in the limit even when no computable stopping rule exists.
+
+\subsection{Shortest verifier codes}
+
+Fix a computable binary description system for programs, with description length \(\ell(e)\), universal interpretation, and the usual effective self-reference property (Kleene's recursion theorem; see, e.g., \citet{terwijn2020}).  A code \(m\) is \emph{shortest} for a binary predicate if it computes that predicate and no strictly shorter code computes the same predicate.  Minimal-program sets are highly noncomputable objects in standard numberings \citep{blum1967size,teutschzimand2015}.
+
+We state the extraction theorem for \emph{certified} polynomial deciders.  A certified output is a pair \((D,p)\), where \(D\) is program code and \(p\) is a syntactically valid polynomial clock; running \(D\) beyond \(p(|x|)\) is treated as failure.  This is the natural formulation for an optimizer that claims to have established polynomial running time.
+
+\begin{theorem}[No computable solver selector from shortest polynomial verifiers]
+\label{thm:minimal}
+There is no partial computable function \(E\) with the following property.  Whenever \(m\) is a shortest description of a total polynomial-time verifier predicate \(V_m(x,w)\) and its existential language \(L_m\) lies in \(\Pclass\), the computation \(E(m)\) halts and outputs a certified polynomial-time decider \((D_m,p_m)\) for \(L_m\).
+\end{theorem}
+
+\begin{proof}
+Assume such \(E\) exists.  By Kleene's recursion theorem construct a verifier program \(e\) that can obtain its own code and hence its own description length \(\ell(e)\).  Let
+\[
+  S_e=\{i:\ell(i)\le \ell(e)\}.
+\]
+This is a finite effectively enumerable set; write it as \(i_0,\ldots,i_{r-1}\).  Partition input lengths into the \(r\) residue classes modulo \(r\).  The verifier ignores its witness and, on input \(x\) of length \(n\), selects
+\[
+  i=i_{n\bmod r}.
+\]
+It simulates \(E(i)\) for \(n\) steps.  If no syntactically valid certified output has appeared, it rejects.  If \(E(i)\) has produced \((D_i,p_i)\), it runs \(D_i(x)\) for at most \(p_i(n)\) steps; if the clocked run returns a bit \(b\), the verifier returns \(1-b\), otherwise it rejects.
+
+For fixed \(e\), the set \(S_e\) is finite.  Each member whose \(E\)-computation ever halts has one fixed polynomial clock.  Taking the maximum degree and coefficient overhead over this finite collection shows that the constructed verifier \(V_e\) is itself total polynomial time.  Since it ignores \(w\), its existential language is simply its decision language, so \(L_e\in\Pclass\).
+
+Let \(m\) be any shortest description computing the same binary verifier predicate as \(e\).  Then \(\ell(m)\le\ell(e)\), hence \(m\in S_e\).  Moreover \(V_m=V_e\), so \(L_m=L_e\in\Pclass\).  By the assumed property of \(E\),
+\[
+  E(m)=(D_m,p_m)
+\]
+halts after some finite time \(T\), and \(D_m\) decides \(L_m\).
+
+Choose an input length \(n\ge T\) lying in the residue class assigned to \(m\), and choose any \(x\) of that length.  The constructed verifier then sees the completed output \(E(m)\), runs the certified decider, and returns its complement:
+\[
+  V_e(x,w)=1-D_m(x).
+\]
+But \(V_m=V_e\) and the verifier is witness-independent, while correctness of \(D_m\) gives
+\[
+  D_m(x)=L_m(x)=V_m(x,w)=V_e(x,w).
+\]
+Therefore \(D_m(x)=1-D_m(x)\), a contradiction.
+\end{proof}
+
+\begin{remark}[Why shortest descriptions do not remove self-reference]
+The recursion theorem does not guarantee that its fixed-point code is itself shortest.  The proof avoids needing such a guarantee: the self-referential verifier diagonalizes simultaneously against \emph{every} program description no longer than itself.  Whichever description is actually shortest for the resulting verifier predicate is already among the diagonal targets.
+\end{remark}
+
+\begin{remark}[Scope of Theorem~\ref{thm:minimal}]
+The theorem is not a statement that some language in \(\Pclass\) lacks a polynomial algorithm.  Every language used in the diagonal construction is in \(\Pclass\).  The impossibility concerns a single computable \emph{uniform selector from arbitrary shortest verifier code}.  It is therefore logically distinct from \(\Pclass\) versus \(\NP\).
+\end{remark}
+
+The result also clarifies the role of minimality.  Exact shortest-program information is itself highly non-effective: in standard acceptable numberings, minimal-index sets are immune and have high Turing degree \citep{teutschzimand2015}.  Merely promising that a supplied code is shortest does not supply an oracle that reveals the algorithmic structure of its existential closure.
+
+\section{Discussion and open problems}
+
+The experiments and theorems suggest a hierarchy of optimizer languages
+\[
+  \mathcal O_0\subset \mathcal O_1\subset\cdots\subset \mathcal O_{\Pclass},
+\]
+where successively richer layers permit black-box queries, local closure, algebraic elimination, separator decompositions, memoized quotients, local improvement systems, adaptive contractions, semantic proof lines, and eventually arbitrary polynomial-time centralized transformations.
+
+For each restricted \(\mathcal O_k\), one can ask for explicit families on which every exact representation in that calculus has large cost.  Existing results on resolution width, polynomial calculus, communication proof systems, treewidth, and knowledge compilation supply candidate tools.  At the endpoint \(\mathcal O_{\Pclass}\), however, the question whether unrestricted 3-SAT can be compiled to a polynomial solver is simply \(\Pclass=\NP\).
+
+Several concrete problems remain.
+\begin{enumerate}
+\item \textbf{Formalize the representation DSL.}  The empirical library is currently heterogeneous.  A typed calculus of exact representation changes, with machine-checkable equivalence certificates and asymptotic cost rules, would turn the optimizer from a conceptual architecture into a formal synthesis system.
+\item \textbf{Prove composition lower bounds.}  It is relatively easy to lower-bound one backend at a time.  The harder question is whether adaptive compositions of branching, coordinate changes, decomposition, and contraction admit a common lower-bound measure.
+\item \textbf{Understand existential information across central computation.}  The cut counting theorem is exact for explicit states but does not charge a compact algebraic object for all states it denotes.  A useful invariant would have to account for both description size and the cost of exact composition.
+\item \textbf{Extend the computability theorem.}  Theorem~\ref{thm:minimal} uses certified polynomial clocks.  It is natural to ask for the sharpest version when the extractor is only required to output raw code whose polynomial running time is a semantic promise.
+\item \textbf{Separate proof discovery from solver synthesis.}  Cook--Reckhow proof size, automated proof search, and verifier-to-solver compilation are related but distinct uniformization problems.
+\end{enumerate}
+
+\section{Conclusion}
+
+A polynomial verifier always gives a deterministic solver; the generic cost is the exponential witness search.  Across many tractable problems, polynomial algorithms can be understood as replacing individual witnesses by a compact exact calculus: implications, fixed points, bases, dynamic-programming states, residual moves, or quotient structures.  This viewpoint suggests treating algorithm discovery as search over exact semantic representations rather than as local instruction optimization.
+
+Our small exact experiments show that this representation search cleanly distinguishes several tractable controls from unrestricted 3-SAT within the chosen library, and they expose a branch/state tradeoff that admits a simple exact counting theorem.  These are restricted results, not a solution to \(\Pclass\) versus \(\NP\).  At the unrestricted level, the expected complexity barrier reappears.
+
+A separate and stronger conclusion holds at the level of program semantics: even when a verifier's existential language is promised to be in \(\Pclass\), and even when the verifier is supplied as a shortest program, no computable universal extractor can always return a certified polynomial-time solver.  Minimal description eliminates syntactic redundancy but does not eliminate the self-referential obstruction to universal algorithm discovery.
+
+\section*{Data and reproducibility}
+
+The source package accompanying this manuscript contains the CSV data used in all reported figures and a script for regenerating the plots.  All finite-instance classification and variable-elimination measurements reported here are exact for the stated input sizes; min-fill ordering and branch-variable choice are heuristics and are therefore explicitly identified as such.
+
+\bibliographystyle{plainnat}
+\bibliography{paper}
+
+\end{document}

@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "semantic-optimizer"
+version = "0.1.0"
+description = "Typed relational DSL and semantics-directed optimizer inspired by From Polynomial Verifiers to Solvers"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Prototype implementation for the accompanying paper"}]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["semantic_optimizer*"]

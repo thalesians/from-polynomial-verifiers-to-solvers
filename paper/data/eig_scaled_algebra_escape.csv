@@ -1,0 +1,25 @@
+family,n,mean_fraction_unclassified,mean_first_unclassified_cut
+Horn 3-CNF,8,0.0,
+Horn 3-CNF,10,0.0,
+Horn 3-CNF,12,0.0,
+Horn 3-CNF,14,0.0,
+Horn 3-CNF,16,0.0,
+Horn 3-CNF,18,0.0,
+affine 3-CNF (XOR encoded),8,0.0,
+affine 3-CNF (XOR encoded),10,0.0,
+affine 3-CNF (XOR encoded),12,0.0,
+affine 3-CNF (XOR encoded),14,0.0,
+affine 3-CNF (XOR encoded),16,0.0,
+affine 3-CNF (XOR encoded),18,0.0,
+planted 2-SAT,8,0.0,
+planted 2-SAT,10,0.0,
+planted 2-SAT,12,0.0,
+planted 2-SAT,14,0.0,
+planted 2-SAT,16,0.0,
+planted 2-SAT,18,0.0,
+planted unrestricted 3-SAT,8,0.3333333333333333,1.0
+planted unrestricted 3-SAT,10,0.5333333333333333,1.0
+planted unrestricted 3-SAT,12,0.47222222222222227,1.0
+planted unrestricted 3-SAT,14,0.5714285714285715,1.0
+planted unrestricted 3-SAT,16,0.6666666666666666,1.0
+planted unrestricted 3-SAT,18,0.7037037037037037,1.0
